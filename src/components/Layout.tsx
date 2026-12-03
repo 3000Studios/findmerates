@@ -7,6 +7,7 @@ import { playUiSound } from "../lib/sound";
 import { auth } from "../lib/firebase";
 import { onAuthStateChanged, signOut, User } from "firebase/auth";
 import BrandLogo from "./BrandLogo";
+import V3Background from "./V3Background";
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -75,6 +76,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen flex flex-col">
+      <V3Background />
       {!isLegalPage && (
         <div className="border-b border-white/60 bg-white/70">
           <div className="section-shell py-3">
