@@ -1,5 +1,5 @@
-import { GoogleGenAI, Type } from '@google/genai';
 import { Story, RateResult, RateCategory } from '../types';
+import { generateGeminiJson, generateGeminiText } from './geminiClient';
 import { getLiveRates } from './liveRates';
 import weeklyBriefsJson from '../data/weeklyBriefs.json';
 
@@ -28,9 +28,63 @@ function withStaticBriefs(stories: Story[]): Story[] {
   return [...STATIC_BRIEFS, ...stories.filter((s) => !seen.has(s.slug))];
 }
 
-const apiKey = import.meta.env.VITE_GEMINI_API_KEY || import.meta.env.GEMINI_API_KEY || (typeof process !== 'undefined' ? process.env.GEMINI_API_KEY : undefined);
+// Gemini is reached ONLY through the server-side proxy (POST /api/gemini,
+// see geminiClient.ts). There is deliberately no API key in client code:
+// a key shipped to the browser is a public key. When the proxy is
+// unavailable, generateGemini* resolves null and this module serves its
+// static briefs / live-rate fallbacks, exactly as it did when no key was
+// configured.
 const GEMINI_MODEL = import.meta.env.VITE_GEMINI_MODEL || 'gemini-2.0-flash';
-const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
+
+// Gemini response schemas as plain JSON (the proxy forwards them to the
+// Gemini API verbatim; `type` values are the API's string enum names).
+const STORIES_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    stories: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          id: { type: 'STRING' },
+          title: { type: 'STRING' },
+          slug: { type: 'STRING' },
+          excerpt: { type: 'STRING' },
+          content: { type: 'STRING' },
+          imageSearchQuery: { type: 'STRING' },
+          category: { type: 'STRING' },
+          author: { type: 'STRING' },
+          isTopStory: { type: 'BOOLEAN' },
+        },
+        required: ['id', 'title', 'slug', 'excerpt', 'content', 'imageSearchQuery', 'category', 'author', 'isTopStory'],
+      },
+    },
+  },
+  required: ['stories'],
+} as const;
+
+const RATES_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    rates: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          id: { type: 'STRING' },
+          provider: { type: 'STRING' },
+          rate: { type: 'NUMBER' },
+          apr: { type: 'NUMBER' },
+          term: { type: 'STRING' },
+          details: { type: 'ARRAY', items: { type: 'STRING' } },
+          ctaUrl: { type: 'STRING' },
+        },
+        required: ['id', 'provider', 'rate', 'apr', 'term', 'details', 'ctaUrl'],
+      },
+    },
+  },
+  required: ['rates'],
+} as const;
 
 function fallbackStories(category: string): Story[] {
   const items = [
@@ -66,43 +120,17 @@ function fallbackStories(category: string): Story[] {
 
 export async function fetchLatestFinancialNews(category: string): Promise<Story[]> {
   try {
-    if (!ai) return STATIC_BRIEFS.length > 0 ? STATIC_BRIEFS : fallbackStories(category);
-    const response = await ai.models.generateContent({
+    const result = await generateGeminiJson<{ stories?: any[] }>({
       model: GEMINI_MODEL,
       contents: `Generate 6 unique, professional financial news stories for the category: ${category}. 
       Each story should have a title, slug, excerpt, content (markdown), and a professional image description for Pexels.
       Return the result in JSON format.`,
-      config: {
-        systemInstruction: "You are a senior financial journalist for FindMeRates.com. Your tone is institutional, authoritative, and precise. Rewrite current market trends as unique, high-value intelligence.",
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            stories: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  id: { type: Type.STRING },
-                  title: { type: Type.STRING },
-                  slug: { type: Type.STRING },
-                  excerpt: { type: Type.STRING },
-                  content: { type: Type.STRING },
-                  imageSearchQuery: { type: Type.STRING },
-                  category: { type: Type.STRING },
-                  author: { type: Type.STRING },
-                  isTopStory: { type: Type.BOOLEAN }
-                },
-                required: ["id", "title", "slug", "excerpt", "content", "imageSearchQuery", "category", "author", "isTopStory"]
-              }
-            }
-          },
-          required: ["stories"]
-        }
-      }
+      systemInstruction: "You are a senior financial journalist for FindMeRates.com. Your tone is institutional, authoritative, and precise. Rewrite current market trends as unique, high-value intelligence.",
+      responseSchema: STORIES_SCHEMA as unknown as Record<string, unknown>,
     });
-
-    const result = JSON.parse(response.text || '{"stories": []}');
+    if (!result || !Array.isArray(result.stories)) {
+      return STATIC_BRIEFS.length > 0 ? STATIC_BRIEFS : fallbackStories(category);
+    }
     const generated = result.stories.map((s: any) => ({
       ...s,
       publishedAt: new Date().toISOString(),
@@ -119,41 +147,15 @@ export async function generateMarketRates(category: RateCategory): Promise<RateR
   try {
     const liveRates = await getLiveRates(category);
     if (liveRates.length > 0) return liveRates;
-    if (!ai) return [];
-    const response = await ai.models.generateContent({
+    const result = await generateGeminiJson<{ rates?: any[] }>({
       model: GEMINI_MODEL,
       contents: `Generate 5 realistic, current market rate results for ${category}. 
       Include provider name, rate (percentage), apr, term, and 3 key details.
       Return the result in JSON format.`,
-      config: {
-        systemInstruction: "You are a financial data analyst. Provide realistic, current market data for financial instruments.",
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            rates: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  id: { type: Type.STRING },
-                  provider: { type: Type.STRING },
-                  rate: { type: Type.NUMBER },
-                  apr: { type: Type.NUMBER },
-                  term: { type: Type.STRING },
-                  details: { type: Type.ARRAY, items: { type: Type.STRING } },
-                  ctaUrl: { type: Type.STRING }
-                },
-                required: ["id", "provider", "rate", "apr", "term", "details", "ctaUrl"]
-              }
-            }
-          },
-          required: ["rates"]
-        }
-      }
+      systemInstruction: "You are a financial data analyst. Provide realistic, current market data for financial instruments.",
+      responseSchema: RATES_SCHEMA as unknown as Record<string, unknown>,
     });
-
-    const result = JSON.parse(response.text || '{"rates": []}');
+    if (!result || !Array.isArray(result.rates)) return [];
     return result.rates.map((r: any) => ({
       ...r,
       category,
@@ -167,10 +169,7 @@ export async function generateMarketRates(category: RateCategory): Promise<RateR
 
 export async function generateProGuide(): Promise<string> {
   try {
-    if (!ai) {
-      return `# Rate Finder Pro Guide\n\n## 1. Compare the full cost\nLook at rate, fees, term, and lock rules together.\n\n## 2. Match the product\nChoose the product that fits the use case, not just the headline rate.\n\n## 3. Verify the details\nConfirm assumptions in writing before you commit.`;
-    }
-    const response = await ai.models.generateContent({
+    const text = await generateGeminiText({
       model: GEMINI_MODEL,
       contents: `Write a comprehensive, 50-page (equivalent) financial intelligence guide titled "Rate Finder Pro Guide: Mastering Institutional Financial Optimization". 
       Include chapters on:
@@ -180,12 +179,10 @@ export async function generateProGuide(): Promise<string> {
       4. Hidden Fees and How to Avoid Them
       5. Advanced Portfolio Optimization
       Use professional, high-value language. Format in Markdown.`,
-      config: {
-        systemInstruction: "You are the Chief Investment Officer of FindMeRates.com. You are writing an exclusive guide for Pro subscribers."
-      }
+      systemInstruction: "You are the Chief Investment Officer of FindMeRates.com. You are writing an exclusive guide for Pro subscribers.",
     });
 
-    return response.text || "Guide content unavailable.";
+    return text || `# Rate Finder Pro Guide\n\n## 1. Compare the full cost\nLook at rate, fees, term, and lock rules together.\n\n## 2. Match the product\nChoose the product that fits the use case, not just the headline rate.\n\n## 3. Verify the details\nConfirm assumptions in writing before you commit.`;
   } catch (error) {
     console.error('Error generating Pro Guide:', error);
     return `# Rate Finder Pro Guide\n\n## 1. Compare the full cost\nLook at rate, fees, term, and lock rules together.\n\n## 2. Match the product\nChoose the product that fits the use case, not just the headline rate.\n\n## 3. Verify the details\nConfirm assumptions in writing before you commit.`;

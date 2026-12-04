@@ -1,6 +1,6 @@
 import Parser from 'rss-parser';
-import { GoogleGenAI, Type } from "@google/genai";
 import { db } from '../lib/firebase';
+import { generateGeminiJson } from './geminiClient';
 import { collection, addDoc, query, where, getDocs, updateDoc, doc, orderBy, limit, serverTimestamp, Timestamp } from 'firebase/firestore';
 import { Story } from '../types';
 
@@ -10,7 +10,24 @@ const parser = new Parser({
     'Accept': 'application/rss+xml, application/xml, text/xml, */*'
   }
 });
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+// NOTE: This module previously constructed `new GoogleGenAI({ apiKey:
+// process.env.GEMINI_API_KEY })` at load time — vite.config.ts defined
+// that value straight into the client bundle, which is how the key was
+// exposed. Gemini is now reached only through the server-side proxy
+// (POST /api/gemini, see geminiClient.ts); when the proxy is unavailable
+// generateStoryFromNews returns null and callers keep the current story.
+
+const STORY_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    title: { type: "STRING" },
+    excerpt: { type: "STRING" },
+    content: { type: "STRING" },
+    category: { type: "STRING" },
+    joke: { type: "STRING" },
+  },
+  required: ["title", "excerpt", "content", "category", "joke"],
+} as const;
 
 const RSS_FEEDS = [
   'https://www.federalreserve.gov/feeds/press_all.xml',
@@ -66,26 +83,12 @@ export async function generateStoryFromNews(newsItem: any) {
   `;
 
   try {
-    const response = await ai.models.generateContent({
+    const data = await generateGeminiJson<any>({
       model: "gemini-3-flash-preview",
       contents: prompt,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            title: { type: Type.STRING },
-            excerpt: { type: Type.STRING },
-            content: { type: Type.STRING },
-            category: { type: Type.STRING },
-            joke: { type: Type.STRING }
-          },
-          required: ["title", "excerpt", "content", "category", "joke"]
-        }
-      }
+      responseSchema: STORY_SCHEMA as unknown as Record<string, unknown>,
     });
-
-    const data = JSON.parse(response.text);
+    if (!data) return null;
     return {
       ...data,
       sourceUrl: newsItem.link,

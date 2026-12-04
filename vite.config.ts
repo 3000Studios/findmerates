@@ -15,8 +15,13 @@ export default defineConfig(({ mode }) => {
     VITE_STRIPE_6MONTH_LINK: env.VITE_STRIPE_6MONTH_LINK || '',
     VITE_PAYPAL_PAYMENT_LINK: env.VITE_PAYPAL_PAYMENT_LINK || '',
     VITE_PAYPAL_6MONTH_LINK: env.VITE_PAYPAL_6MONTH_LINK || '',
-    GEMINI_API_KEY: env.GEMINI_API_KEY || '',
-    VITE_GEMINI_API_KEY: env.VITE_GEMINI_API_KEY || env.GEMINI_API_KEY || '',
+    // SECURITY (Dec 2026): GEMINI_API_KEY must NEVER be defined into the
+    // client bundle. The previous GEMINI_API_KEY -> VITE_GEMINI_API_KEY
+    // mapping inlined the live key into the public JS assets, where Google
+    // Cloud found and flagged it. Gemini is now called only server-side
+    // via functions/api/gemini.ts (POST /api/gemini), which reads the
+    // non-VITE GEMINI_API_KEY from the Cloudflare Pages environment.
+    // Do not re-add any GEMINI_API_KEY / VITE_GEMINI_API_KEY entry here.
     VITE_GEMINI_MODEL: env.VITE_GEMINI_MODEL || 'gemini-2.0-flash',
     PEXELS_API_KEY: env.PEXELS_API_KEY || '',
     VITE_PEXELS_API_KEY: env.VITE_PEXELS_API_KEY || env.PEXELS_API_KEY || '',

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
-import { GoogleGenAI } from "@google/genai";
 import { ArrowRight, Loader2, Sparkles, TrendingDown } from "lucide-react";
+import { generateGeminiText } from "../services/geminiClient";
 import { auth, db } from "../lib/firebase";
 import { collection, getDocs, limit, query } from "firebase/firestore";
 
@@ -11,13 +11,6 @@ export default function PredictiveBriefing() {
   const generateBriefing = async () => {
     setLoading(true);
     try {
-      const apiKey = import.meta.env.VITE_GEMINI_API_KEY || import.meta.env.GEMINI_API_KEY;
-      if (!apiKey) {
-        setBriefing(
-          "Live briefing is temporarily unavailable because the AI key is missing. You can still compare current live rates and use the calculators.",
-        );
-        return;
-      }
       const user = auth.currentUser;
       let context = "General market outlook.";
 
@@ -30,13 +23,17 @@ export default function PredictiveBriefing() {
         }
       }
 
-      const ai = new GoogleGenAI({ apiKey });
-      const response = await ai.models.generateContent({
+      // Gemini is called only via the server-side proxy (/api/gemini) —
+      // no API key exists in client code. Null = proxy unavailable.
+      const text = await generateGeminiText({
         model: "gemini-3-flash-preview",
         contents: `Generate a short predictive financial rate briefing for 2026. Context: ${context}. Keep it under 150 words.`,
       });
 
-      setBriefing(response.text || null);
+      setBriefing(
+        text ||
+          "Live briefing is temporarily unavailable. You can still compare current live rates and use the calculators.",
+      );
     } catch (error) {
       console.error("Briefing error:", error);
       setBriefing(

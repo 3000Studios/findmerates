@@ -1,6 +1,17 @@
 import React, { useState } from "react";
-import { GoogleGenAI, Type } from "@google/genai";
 import { ArrowRight, CheckCircle2, Info, Loader2, Sparkles, Zap } from "lucide-react";
+import { generateGeminiJson } from "../services/geminiClient";
+
+const ANALYZER_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    title: { type: "STRING" },
+    reason: { type: "STRING" },
+    action: { type: "STRING" },
+    pros: { type: "ARRAY", items: { type: "STRING" } },
+  },
+  required: ["title", "reason", "action", "pros"],
+} as const;
 import { motion } from "motion/react";
 import { cn } from "../lib/utils";
 
@@ -35,13 +46,27 @@ export default function BestOptionAnalyzer() {
   const handleAnalyze = async () => {
     setLoading(true);
     try {
-      const apiKey = import.meta.env.VITE_GEMINI_API_KEY || import.meta.env.GEMINI_API_KEY;
-      if (!apiKey) {
+      // Gemini is called only via the server-side proxy (/api/gemini) —
+      // no API key exists in client code. A null result means the proxy
+      // is unavailable; serve the graceful fallback recommendation.
+      const result = await generateGeminiJson<{
+        title: string;
+        reason: string;
+        action: string;
+        pros: string[];
+      }>({
+        model: "gemini-3-flash-preview",
+        contents: `Analyze the best financial option for a user interested in ${category} with a primary goal of ${goals[goal]}.`,
+        systemInstruction:
+          "You are a senior financial analyst. Provide a concise, plain-English recommendation. Return JSON format.",
+        responseSchema: ANALYZER_SCHEMA as unknown as Record<string, unknown>,
+      });
+      if (!result) {
         setRecommendation({
           title: "Live AI analysis unavailable",
           reason:
-            "The AI key is not configured, so advanced analysis cannot run right now. You can still compare live rates and use the calculators.",
-          action: "Set VITE_GEMINI_API_KEY in your deployment environment and rerun this analysis.",
+            "Live AI analysis cannot run right now. You can still compare live rates and use the calculators.",
+          action: "Compare the live rates for this category and rerun this analysis in a few minutes.",
           pros: [
             "Core rates still load live",
             "Calculators remain available",
@@ -51,28 +76,8 @@ export default function BestOptionAnalyzer() {
         setStep(3);
         return;
       }
-      const ai = new GoogleGenAI({ apiKey });
-      const response = await ai.models.generateContent({
-        model: "gemini-3-flash-preview",
-        contents: `Analyze the best financial option for a user interested in ${category} with a primary goal of ${goals[goal]}.`,
-        config: {
-          systemInstruction:
-            "You are a senior financial analyst. Provide a concise, plain-English recommendation. Return JSON format.",
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              title: { type: Type.STRING },
-              reason: { type: Type.STRING },
-              action: { type: Type.STRING },
-              pros: { type: Type.ARRAY, items: { type: Type.STRING } },
-            },
-            required: ["title", "reason", "action", "pros"],
-          },
-        },
-      });
 
-      setRecommendation(JSON.parse(response.text || "{}"));
+      setRecommendation(result);
       setStep(3);
     } catch (error) {
       console.error("Analysis error:", error);

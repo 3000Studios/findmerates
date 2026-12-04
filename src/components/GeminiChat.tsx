@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { GoogleGenAI } from "@google/genai";
 import { Bot, Loader2, MessageCircle, Send, X } from "lucide-react";
+import { generateGeminiText } from "../services/geminiClient";
 import { cn } from "../lib/utils";
 
 export default function GeminiChat() {
@@ -26,20 +26,19 @@ export default function GeminiChat() {
     setMessages((prev) => [...prev, { role: "user", text: userMessage }]);
     setIsLoading(true);
     try {
-      const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-      if (!apiKey) {
-        throw new Error("Missing API key");
-      }
-      const ai = new GoogleGenAI({ apiKey });
-      const response = await ai.models.generateContent({
+      // Gemini is called only via the server-side proxy (/api/gemini) —
+      // no API key exists in client code. A null result means the proxy
+      // is unavailable and the catch below serves the offline fallback.
+      const text = await generateGeminiText({
         model: "gemini-2.0-flash",
         contents: userMessage,
-        config: {
-          systemInstruction:
-            "You are a concise financial rate assistant for FindMeRates.com. Be accurate, brief, and practical.",
-        },
+        systemInstruction:
+          "You are a concise financial rate assistant for FindMeRates.com. Be accurate, brief, and practical.",
       });
-      setMessages((prev) => [...prev, { role: "model", text: response.text || "Try rephrasing that." }]);
+      if (!text) {
+        throw new Error("Gemini proxy unavailable");
+      }
+      setMessages((prev) => [...prev, { role: "model", text }]);
     } catch {
       setMessages((prev) => [
         ...prev,
